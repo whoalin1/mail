@@ -208,11 +208,81 @@ class Html {
 		// eat xml parse errors within HTMLPurifier
 		libxml_clear_errors();
 
+		$result = $this->rewrapBlockElementsInAnchors($result);
+
 		// Sanitize CSS rules
 		$styles = $purifier->context->get('StyleBlocks');
 		if ($styles) {
 			$joinedStyles = implode("\n", $styles);
 			$result = $this->sanitizeStyleSheet($joinedStyles) . $result;
+		}
+		return $result;
+	}
+
+	/**
+	 * Re-nest block elements into the empty anchors libxml leaves behind.
+	 *
+	 * HTML5 allows a elements to wrap flow content like tables, but libxml parses
+	 * with HTML4 rules and closes the anchor as soon as the block element starts,
+	 * so <a href="…"><table>…</table></a> enters the purifier as an empty anchor
+	 * followed by an unlinked table and newsletter cards stop being clickable.
+	 * An anchor that still carries its href but has no content after purification
+	 * is a leftover of that artifact, so move the block element back inside.
+	 */
+	private function rewrapBlockElementsInAnchors(string $html): string {
+		static $blockElements = ['table', 'div', 'p', 'ul', 'ol', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figure'];
+
+		$doc = new \DOMDocument();
+		$doc->loadHTML('<?xml encoding="utf-8"?><html><body>' . $html . '</body></html>', LIBXML_NOERROR | LIBXML_NOWARNING);
+		libxml_clear_errors();
+		$body = $doc->getElementsByTagName('body')->item(0);
+		if ($body === null) {
+			return $html;
+		}
+
+		$moved = 0;
+		foreach (iterator_to_array($doc->getElementsByTagName('a')) as $anchor) {
+			$hasContent = false;
+			foreach ($anchor->childNodes as $child) {
+				if ($child instanceof \DOMElement || trim($child->textContent) !== '') {
+					$hasContent = true;
+					break;
+				}
+			}
+			if ($hasContent) {
+				continue;
+			}
+
+			$next = $anchor->nextSibling;
+			while ($next instanceof \DOMText && trim($next->textContent) === '') {
+				$next = $next->nextSibling;
+			}
+			if (!$next instanceof \DOMElement || !in_array($next->tagName, $blockElements, true)) {
+				continue;
+			}
+			// Browsers cannot nest interactive content, so a block element that
+			// carries anchors of its own must not be pulled into the empty one.
+			if ($next->getElementsByTagName('a')->length > 0) {
+				continue;
+			}
+
+			$node = $anchor->nextSibling;
+			while ($node !== null && $node !== $next) {
+				$current = $node;
+				$node = $node->nextSibling;
+				$anchor->appendChild($current);
+			}
+			$anchor->appendChild($next);
+			$moved++;
+		}
+
+		if ($moved === 0) {
+			return $html;
+		}
+
+		$result = '';
+		foreach ($body->childNodes as $child) {
+			$result .= $doc->saveHTML($child);
 		}
 		return $result;
 	}

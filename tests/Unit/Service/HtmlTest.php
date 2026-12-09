@@ -158,6 +158,42 @@ class HtmlTest extends TestCase {
 		$this->assertStringContainsString('data-cid="image001@example.com"', $result);
 	}
 
+	public function testSanitizeHtmlMailBodyKeepsTableWrappedInAnchorClickable(): void {
+		$urlGenerator = $this->createStub(IURLGenerator::class);
+		$request = $this->createStub(IRequest::class);
+		$hmacGenerator = $this->createStub(ProxyHmacGenerator::class);
+
+		$html = new Html($urlGenerator, $request, $hmacGenerator);
+		$result = $html->sanitizeHtmlMailBody(
+			42,
+			'<a href="https://jobs.example.com/vacancy-1"><table><tr><td><h3>Job title</h3><p>Description</p></td></tr></table></a>',
+			[],
+		);
+
+		self::assertMatchesRegularExpression(
+			'/<a href="https:\/\/jobs\.example\.com\/vacancy-1"[^>]*><table>.*<h3>Job title<\/h3>.*<\/table><\/a>/s',
+			$result,
+		);
+	}
+
+	public function testSanitizeHtmlMailBodyKeepsInlineAnchorUntouched(): void {
+		$urlGenerator = $this->createStub(IURLGenerator::class);
+		$request = $this->createStub(IRequest::class);
+		$hmacGenerator = $this->createStub(ProxyHmacGenerator::class);
+
+		$html = new Html($urlGenerator, $request, $hmacGenerator);
+		$result = $html->sanitizeHtmlMailBody(
+			42,
+			'<p>Hello <a href="https://example.com/read-more">read more</a></p><table><tr><td>data</td></tr></table>',
+			[],
+		);
+
+		self::assertStringContainsString('<a href="https://example.com/read-more"', $result);
+		self::assertStringContainsString('>read more</a>', $result);
+		self::assertStringNotContainsString('<table><a', $result);
+		self::assertStringNotContainsString('</table></a>', $result);
+	}
+
 	/**
 	 * Non-Outlook renderers ignore the <![if !mso]> markers and show the content
 	 * between them. Some libxml versions leave the markers in as visible text.
